@@ -2157,7 +2157,19 @@ impl WgpuRenderer {
         self.surface_config.height = height;
         self.surface_config.alpha_mode = alpha_mode;
         if let Some(mode) = config.preferred_present_mode {
-            self.surface_config.present_mode = mode;
+            let offered = self.context.as_ref().is_some_and(|context| {
+                context.borrow().as_ref().is_some_and(|context| {
+                    surface
+                        .get_capabilities(&context.adapter)
+                        .present_modes
+                        .contains(&mode)
+                })
+            });
+            self.surface_config.present_mode = if offered {
+                mode
+            } else {
+                wgpu::PresentMode::Fifo
+            };
         }
 
         let mut core = match std::mem::replace(&mut self.state, RendererState::Released) {
