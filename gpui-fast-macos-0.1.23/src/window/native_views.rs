@@ -17,7 +17,7 @@ use super::{
 use crate::events::platform_input_from_native;
 use gpui::{
     Bounds, KeyDownEvent, ModifiersChangedEvent, NativeViewId, Pixels, PlatformInput, Point, Rgba,
-    ScaledPixels, Scene, WindowBackgroundAppearance,
+    ScaledPixels, Scene, WindowBackgroundAppearance, px,
 };
 use objc2::{
     class, msg_send,
@@ -823,13 +823,24 @@ extern "C" fn hit_test(this: &AnyObject, _: Sel, point: NSPoint) -> *mut AnyObje
         // AppKit can ask while the view is being torn down, after its state
         // has gone and it has left its superview.
         let superview: *mut AnyObject = msg_send![this, superview];
-        if let Some(window_state) = window_state_if_set(this)
-            && !superview.is_null()
-        {
-            let position_in_window: NSPoint =
-                msg_send![superview, convertPoint: point, toView: ptr::null::<AnyObject>()];
-            if hit_test_native_view(&window_state, position_in_window).is_some() {
+        if let Some(window_state) = window_state_if_set(this) {
+            let view_bounds: NSRect = msg_send![this, bounds];
+            let position = convert_mouse_position(point, px(view_bounds.size.height as f32));
+            let passes_through = window_state.try_lock().is_some_and(|state| {
+                crate::window::point_is_in_native_input_passthrough_bounds(
+                    position,
+                    &state.native_input_passthrough_bounds,
+                )
+            });
+            if passes_through {
                 return ptr::null_mut();
+            }
+            if !superview.is_null() {
+                let position_in_window: NSPoint =
+                    msg_send![superview, convertPoint: point, toView: ptr::null::<AnyObject>()];
+                if hit_test_native_view(&window_state, position_in_window).is_some() {
+                    return ptr::null_mut();
+                }
             }
         }
         msg_send![super(this, class!(NSView)), hitTest: point]

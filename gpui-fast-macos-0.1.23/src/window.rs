@@ -689,6 +689,7 @@ pub(crate) struct MacWindowState {
     display_changed_callback: Option<Box<dyn FnMut()>>,
     should_close_callback: Option<Box<dyn FnMut() -> bool>>,
     close_callback: Option<Box<dyn FnOnce()>>,
+    pub(crate) native_input_passthrough_bounds: Vec<Bounds<Pixels>>,
     appearance_changed_callback: Option<Box<dyn FnMut()>>,
     input_handler: Option<PlatformInputHandler>,
     last_key_equivalent: Option<KeyDownEvent>,
@@ -1214,6 +1215,7 @@ impl MacWindow {
                     display_changed_callback: None,
                     should_close_callback: None,
                     close_callback: None,
+                    native_input_passthrough_bounds: Vec::new(),
                     appearance_changed_callback: None,
                     input_handler: None,
                     last_key_equivalent: None,
@@ -2220,6 +2222,20 @@ impl PlatformWindow for MacWindow {
         self.0.as_ref().lock().close_callback = Some(callback);
     }
 
+    fn set_native_input_passthrough_bounds(&self, bounds: &[Bounds<Pixels>]) {
+        let mut state = self.0.lock();
+        state.native_input_passthrough_bounds.clear();
+        state
+            .native_input_passthrough_bounds
+            .extend_from_slice(bounds);
+        unsafe {
+            let _: () = msg_send![
+                state.native_window,
+                invalidateCursorRectsForView: state.native_view.as_ptr()
+            ];
+        }
+    }
+
     fn on_hit_test_window_control(&self, _callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
     }
 
@@ -2867,6 +2883,13 @@ fn add_mouse_tracking_area(native_view: &NSView) {
         )
     };
     native_view.addTrackingArea(&tracking_area);
+}
+
+pub(crate) fn point_is_in_native_input_passthrough_bounds(
+    position: Point<Pixels>,
+    bounds: &[Bounds<Pixels>],
+) -> bool {
+    bounds.iter().any(|bounds| bounds.contains(&position))
 }
 
 /// # Safety
@@ -4556,5 +4579,27 @@ mod tests {
                 .expect("test screen description ivar")
                 .load::<*mut AnyObject>(screen)
         }
+    }
+
+    #[test]
+    fn native_input_passthrough_bounds_use_gpui_top_left_coordinates() {
+        let bounds = Bounds::new(point(px(100.), px(120.)), size(px(300.), px(240.)));
+
+        assert!(point_is_in_native_input_passthrough_bounds(
+            point(px(100.), px(120.)),
+            &[bounds]
+        ));
+        assert!(point_is_in_native_input_passthrough_bounds(
+            point(px(399.), px(359.)),
+            &[bounds]
+        ));
+        assert!(!point_is_in_native_input_passthrough_bounds(
+            point(px(99.), px(120.)),
+            &[bounds]
+        ));
+        assert!(!point_is_in_native_input_passthrough_bounds(
+            point(px(400.), px(360.)),
+            &[bounds]
+        ));
     }
 }
